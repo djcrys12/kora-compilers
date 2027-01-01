@@ -1,0 +1,29 @@
+plugins { id "com.android.application" }
+android {
+    namespace "com.misterystore.koraapp"
+    compileSdk 34
+    defaultConfig {
+        applicationId System.getenv("KORA_PACKAGE") ?: "com.misterystore.koraapp"
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName "1.0"
+    }
+    signingConfigs {
+        release {
+            def ks = System.getenv("KORA_KEYSTORE_PATH")
+            if (ks) {
+                storeFile file(ks)
+                storePassword System.getenv("KORA_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("KORA_KEY_ALIAS") ?: "kora"
+                keyPassword System.getenv("KORA_KEY_PASSWORD") ?: System.getenv("KORA_KEYSTORE_PASSWORD")
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (System.getenv("KORA_KEYSTORE_PATH")) signingConfig signingConfigs.release
+        }
+    }
+}
