@@ -1,0 +1,268 @@
+name: KORA · Puente compiladores (issues)
+# Puente sin secretos: Muse crea un issue KORA-JOB como djcrys12 y este
+# workflow compila, publica la descarga como release y avisa a KORA.
+# Issues de cualquier otro autor no ejecutan nada.
+on:
+  issues:
+    types: [opened]
+permissions:
+  contents: write
+  issues: write
+jobs:
+  video:
+    if: "${{ github.event.issue.user.login == 'djcrys12' && startsWith(github.event.issue.title, 'KORA-JOB: video ') }}"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Leer trabajo KORA del issue
+        env:
+          ISSUE_BODY: ${{ github.event.issue.body }}
+        run: |
+          python3 - <<'PYEOF'
+          import json, os, re, sys
+          body = os.environ.get("ISSUE_BODY","")
+          m = re.search(r"```json\s*(\{.*?\})\s*```", body, re.S)
+          if not m: sys.exit("Sin bloque JSON")
+          d = json.loads(m.group(1))
+          job = str(d.get("job_id",""))[:80]
+          if not re.fullmatch(r"[A-Za-z0-9._-]+", job): sys.exit("job_id inválido")
+          typ = str(d.get("type","")).lower()
+          if typ not in ("video","apk","aplicacion","app","exe","iso"): sys.exit("tipo no soportado")
+          title = str(d.get("title","Proyecto KORA"))[:200]
+          spec = str(d.get("spec",""))[:8000]
+          with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as f:
+              f.write(f"KORA_JOB_ID={job}\nKORA_TYPE={typ}\n")
+              for k,v in (("KORA_TITLE",title),("KORA_SPEC",spec)):
+                  f.write(f"{k}<<KORA_EOF\n{v}\nKORA_EOF\n")
+              f.write("KORA_CALLBACK_URL=https://kora-server.misterystoreplay.workers.dev/api/compiler/callback\n")
+              f.write(f"KORA_RUN_URL={os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}\n")
+          print("Trabajo", job, typ)
+          PYEOF
+      - name: Instalar ffmpeg y voz
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg espeak-ng fonts-dejavu-core
+      - name: Renderizar 1080p
+        run: |
+          mkdir -p dist
+          python3 scripts/render_video.py --title "$KORA_TITLE" --spec "$KORA_SPEC" --out dist/kora-video.mp4
+          ffprobe -v error -show_entries stream=width,height,codec_name -of csv dist/kora-video.mp4
+          ls -lh dist/
+      - name: Publicar descarga (release) y avisar a KORA
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="kora-$KORA_JOB_ID"
+          FILE="kora-video.mp4"
+          gh release create "$TAG" "dist/$FILE" --title "KORA $KORA_TYPE $KORA_JOB_ID" --notes "Resultado generado por KORA. Hecha y diseñada en Puebla por DJ Crys" || gh release upload "$TAG" "dist/$FILE" --clobber
+          export KORA_DOWNLOAD_URL="https://github.com/${{ github.repository }}/releases/download/$TAG/$FILE"
+          export KORA_STATUS="terminado"
+          python3 scripts/callback.py || python scripts/callback.py
+      - name: Avisar error a KORA
+        if: failure()
+        run: |
+          export KORA_STATUS="error" KORA_DOWNLOAD_URL="" KORA_ERROR="El compilador falló; revisa el run de GitHub."
+          python3 scripts/callback.py || python scripts/callback.py || true
+      - name: Cerrar issue
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh issue close ${{ github.event.issue.number }} --comment "KORA terminó este trabajo. Run $KORA_RUN_URL" || true
+  apk:
+    if: "${{ github.event.issue.user.login == 'djcrys12' && (startsWith(github.event.issue.title, 'KORA-JOB: apk ') || startsWith(github.event.issue.title, 'KORA-JOB: aplicacion ') || startsWith(github.event.issue.title, 'KORA-JOB: app ')) }}"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Leer trabajo KORA del issue
+        env:
+          ISSUE_BODY: ${{ github.event.issue.body }}
+        run: |
+          python3 - <<'PYEOF'
+          import json, os, re, sys
+          body = os.environ.get("ISSUE_BODY","")
+          m = re.search(r"```json\s*(\{.*?\})\s*```", body, re.S)
+          if not m: sys.exit("Sin bloque JSON")
+          d = json.loads(m.group(1))
+          job = str(d.get("job_id",""))[:80]
+          if not re.fullmatch(r"[A-Za-z0-9._-]+", job): sys.exit("job_id inválido")
+          typ = str(d.get("type","")).lower()
+          if typ not in ("video","apk","aplicacion","app","exe","iso"): sys.exit("tipo no soportado")
+          title = str(d.get("title","Proyecto KORA"))[:200]
+          spec = str(d.get("spec",""))[:8000]
+          with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as f:
+              f.write(f"KORA_JOB_ID={job}\nKORA_TYPE={typ}\n")
+              for k,v in (("KORA_TITLE",title),("KORA_SPEC",spec)):
+                  f.write(f"{k}<<KORA_EOF\n{v}\nKORA_EOF\n")
+              f.write("KORA_CALLBACK_URL=https://kora-server.misterystoreplay.workers.dev/api/compiler/callback\n")
+              f.write(f"KORA_RUN_URL={os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}\n")
+          print("Trabajo", job, typ)
+          PYEOF
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: "17"}
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: "8.9"}
+      - name: Preparar contenido
+        run: |
+          python3 - <<'PYEOF'
+          import html, os, pathlib
+          p = pathlib.Path("templates/android/app/src/main/assets/index.html")
+          s = p.read_text(encoding="utf-8")
+          s = s.replace("__KORA_TITLE__", html.escape(os.environ["KORA_TITLE"]))
+          s = s.replace("__KORA_SPEC__", html.escape(os.environ["KORA_SPEC"]).replace("\n", "<br>"))
+          p.write_text(s, encoding="utf-8")
+          st = pathlib.Path("templates/android/app/src/main/res/values/strings.xml")
+          st.write_text(st.read_text().replace("App KORA", html.escape(os.environ["KORA_TITLE"][:40])), encoding="utf-8")
+          PYEOF
+          echo "::warning::APK firmada con clave de depuración (sin keystore de release configurado)."
+      - name: Compilar APK
+        working-directory: templates/android
+        run: gradle assembleRelease --no-daemon
+      - name: Recoger APK
+        run: |
+          mkdir -p dist
+          cp templates/android/app/build/outputs/apk/release/*.apk dist/kora-app.apk
+          ls -lh dist/
+      - name: Publicar descarga (release) y avisar a KORA
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="kora-$KORA_JOB_ID"
+          FILE="kora-app.apk"
+          gh release create "$TAG" "dist/$FILE" --title "KORA $KORA_TYPE $KORA_JOB_ID" --notes "Resultado generado por KORA. Hecha y diseñada en Puebla por DJ Crys" || gh release upload "$TAG" "dist/$FILE" --clobber
+          export KORA_DOWNLOAD_URL="https://github.com/${{ github.repository }}/releases/download/$TAG/$FILE"
+          export KORA_STATUS="terminado"
+          python3 scripts/callback.py || python scripts/callback.py
+      - name: Avisar error a KORA
+        if: failure()
+        run: |
+          export KORA_STATUS="error" KORA_DOWNLOAD_URL="" KORA_ERROR="El compilador falló; revisa el run de GitHub."
+          python3 scripts/callback.py || python scripts/callback.py || true
+      - name: Cerrar issue
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh issue close ${{ github.event.issue.number }} --comment "KORA terminó este trabajo. Run $KORA_RUN_URL" || true
+  exe:
+    if: "${{ github.event.issue.user.login == 'djcrys12' && startsWith(github.event.issue.title, 'KORA-JOB: exe ') }}"
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Leer trabajo KORA del issue
+        env:
+          ISSUE_BODY: ${{ github.event.issue.body }}
+        shell: bash
+        run: |
+          python3 - <<'PYEOF'
+          import json, os, re, sys
+          body = os.environ.get("ISSUE_BODY","")
+          m = re.search(r"```json\s*(\{.*?\})\s*```", body, re.S)
+          if not m: sys.exit("Sin bloque JSON")
+          d = json.loads(m.group(1))
+          job = str(d.get("job_id",""))[:80]
+          if not re.fullmatch(r"[A-Za-z0-9._-]+", job): sys.exit("job_id inválido")
+          typ = str(d.get("type","")).lower()
+          if typ not in ("video","apk","aplicacion","app","exe","iso"): sys.exit("tipo no soportado")
+          title = str(d.get("title","Proyecto KORA"))[:200]
+          spec = str(d.get("spec",""))[:8000]
+          with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as f:
+              f.write(f"KORA_JOB_ID={job}\nKORA_TYPE={typ}\n")
+              for k,v in (("KORA_TITLE",title),("KORA_SPEC",spec)):
+                  f.write(f"{k}<<KORA_EOF\n{v}\nKORA_EOF\n")
+              f.write("KORA_CALLBACK_URL=https://kora-server.misterystoreplay.workers.dev/api/compiler/callback\n")
+              f.write(f"KORA_RUN_URL={os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}\n")
+          print("Trabajo", job, typ)
+          PYEOF
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: Preparar programa
+        shell: pwsh
+        run: |
+          @{title=$env:KORA_TITLE; spec=$env:KORA_SPEC} | ConvertTo-Json | Set-Content -Encoding utf8 templates/windows/config.json
+          python -m pip install --quiet pyinstaller
+      - name: Compilar EXE
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --onefile --windowed --name kora-programa --add-data "templates/windows/config.json;." templates/windows/app.py
+          Get-ChildItem dist
+      - name: Publicar descarga (release) y avisar a KORA
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          TAG="kora-$KORA_JOB_ID"
+          FILE="kora-programa.exe"
+          gh release create "$TAG" "dist/$FILE" --title "KORA $KORA_TYPE $KORA_JOB_ID" --notes "Resultado generado por KORA. Hecha y diseñada en Puebla por DJ Crys" || gh release upload "$TAG" "dist/$FILE" --clobber
+          export KORA_DOWNLOAD_URL="https://github.com/${{ github.repository }}/releases/download/$TAG/$FILE"
+          export KORA_STATUS="terminado"
+          python3 scripts/callback.py || python scripts/callback.py
+      - name: Avisar error a KORA
+        if: failure()
+        shell: bash
+        run: |
+          export KORA_STATUS="error" KORA_DOWNLOAD_URL="" KORA_ERROR="El compilador falló; revisa el run de GitHub."
+          python3 scripts/callback.py || python scripts/callback.py || true
+      - name: Cerrar issue
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh issue close ${{ github.event.issue.number }} --comment "KORA terminó este trabajo. Run $KORA_RUN_URL" || true
+  iso:
+    if: "${{ github.event.issue.user.login == 'djcrys12' && startsWith(github.event.issue.title, 'KORA-JOB: iso ') }}"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Leer trabajo KORA del issue
+        env:
+          ISSUE_BODY: ${{ github.event.issue.body }}
+        run: |
+          python3 - <<'PYEOF'
+          import json, os, re, sys
+          body = os.environ.get("ISSUE_BODY","")
+          m = re.search(r"```json\s*(\{.*?\})\s*```", body, re.S)
+          if not m: sys.exit("Sin bloque JSON")
+          d = json.loads(m.group(1))
+          job = str(d.get("job_id",""))[:80]
+          if not re.fullmatch(r"[A-Za-z0-9._-]+", job): sys.exit("job_id inválido")
+          typ = str(d.get("type","")).lower()
+          if typ not in ("video","apk","aplicacion","app","exe","iso"): sys.exit("tipo no soportado")
+          title = str(d.get("title","Proyecto KORA"))[:200]
+          spec = str(d.get("spec",""))[:8000]
+          with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as f:
+              f.write(f"KORA_JOB_ID={job}\nKORA_TYPE={typ}\n")
+              for k,v in (("KORA_TITLE",title),("KORA_SPEC",spec)):
+                  f.write(f"{k}<<KORA_EOF\n{v}\nKORA_EOF\n")
+              f.write("KORA_CALLBACK_URL=https://kora-server.misterystoreplay.workers.dev/api/compiler/callback\n")
+              f.write(f"KORA_RUN_URL={os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}\n")
+          print("Trabajo", job, typ)
+          PYEOF
+      - name: Preparar contenido y crear ISO
+        run: |
+          mkdir -p iso-content dist
+          printf '%s\n\n%s\n\nHecha y diseñada en Puebla por DJ Crys\n' "$KORA_TITLE" "$KORA_SPEC" > iso-content/LEEME.txt
+          cp -r templates iso-content/ 2>/dev/null || true
+          sudo apt-get update -qq && sudo apt-get install -y -qq xorriso
+          LABEL=$(echo "$KORA_TITLE" | tr '[:lower:]' '[:upper:]' | tr -cd 'A-Z0-9_ ' | cut -c1-32)
+          xorriso -as mkisofs -V "${LABEL:-KORA}" -J -R -o dist/kora.iso iso-content
+          ls -lh dist/
+      - name: Publicar descarga (release) y avisar a KORA
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="kora-$KORA_JOB_ID"
+          FILE="kora.iso"
+          gh release create "$TAG" "dist/$FILE" --title "KORA $KORA_TYPE $KORA_JOB_ID" --notes "Resultado generado por KORA. Hecha y diseñada en Puebla por DJ Crys" || gh release upload "$TAG" "dist/$FILE" --clobber
+          export KORA_DOWNLOAD_URL="https://github.com/${{ github.repository }}/releases/download/$TAG/$FILE"
+          export KORA_STATUS="terminado"
+          python3 scripts/callback.py || python scripts/callback.py
+      - name: Avisar error a KORA
+        if: failure()
+        run: |
+          export KORA_STATUS="error" KORA_DOWNLOAD_URL="" KORA_ERROR="El compilador falló; revisa el run de GitHub."
+          python3 scripts/callback.py || python scripts/callback.py || true
+      - name: Cerrar issue
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh issue close ${{ github.event.issue.number }} --comment "KORA terminó este trabajo. Run $KORA_RUN_URL" || true
