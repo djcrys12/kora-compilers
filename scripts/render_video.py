@@ -12,7 +12,8 @@ def ensure_pil():
     try:
         import PIL  # noqa
     except ImportError:
-        subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "Pillow"], check=True)
+        subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--break-system-packages", "Pillow"], check=False)
+        import PIL  # noqa
 ensure_pil()
 from PIL import Image, ImageDraw, ImageFont
 

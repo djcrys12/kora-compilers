@@ -21,7 +21,7 @@ def main():
         from rembg import remove, new_session
     except ImportError:
         subprocess.run([sys.executable, "-m", "pip", "install", "--quiet",
-                        "rembg[cpu]", "onnxruntime", "Pillow"], check=True)
+                        "--break-system-packages", "rembg[cpu]", "onnxruntime", "Pillow"], check=True)
         from rembg import remove, new_session
     session = new_session("isnet-general-use")
     out = remove(data, session=session)
