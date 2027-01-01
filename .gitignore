@@ -1,0 +1,8 @@
+__pycache__/
+dist/
+tests/*.mp4
+tests/*.iso
+tests/*.png
+tests/kora-programa-prueba
+*.keystore
+*.jks
