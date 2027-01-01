@@ -1,0 +1,70 @@
+name: KORA · Compilar APK
+on:
+  workflow_dispatch:
+    inputs:
+      job_id: {description: "ID del trabajo KORA", required: false, default: "manual"}
+      title: {description: "Nombre de la app", required: true, default: "App KORA"}
+      spec: {description: "Especificación / contenido", required: false, default: ""}
+      callback_url: {description: "URL de aviso a KORA", required: false, default: ""}
+  repository_dispatch:
+    types: [kora-build-apk, kora-build-aplicacion]
+permissions: {contents: read}
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    env:
+      KORA_JOB_ID: ${{ github.event.inputs.job_id || github.event.client_payload.job_id || 'manual' }}
+      KORA_TITLE: ${{ github.event.inputs.title || github.event.client_payload.title || 'App KORA' }}
+      KORA_SPEC: ${{ github.event.inputs.spec || github.event.client_payload.spec || '' }}
+      KORA_CALLBACK_URL: ${{ github.event.inputs.callback_url || github.event.client_payload.callback_url || '' }}
+      KORA_CALLBACK_SECRET: ${{ secrets.KORA_CALLBACK_SECRET }}
+      KORA_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: "17"}
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: "8.9"}
+      - name: Preparar contenido y firma
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KORA_KEYSTORE_BASE64 }}
+          KORA_KEYSTORE_PASSWORD: ${{ secrets.KORA_KEYSTORE_PASSWORD }}
+          KORA_KEY_ALIAS: ${{ secrets.KORA_KEY_ALIAS }}
+          KORA_KEY_PASSWORD: ${{ secrets.KORA_KEY_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import html, os, pathlib
+          p = pathlib.Path("templates/android/app/src/main/assets/index.html")
+          s = p.read_text(encoding="utf-8")
+          s = s.replace("__KORA_TITLE__", html.escape(os.environ["KORA_TITLE"]))
+          s = s.replace("__KORA_SPEC__", html.escape(os.environ["KORA_SPEC"]).replace("\n", "<br>"))
+          p.write_text(s, encoding="utf-8")
+          st = pathlib.Path("templates/android/app/src/main/res/values/strings.xml")
+          st.write_text(st.read_text().replace("App KORA", html.escape(os.environ["KORA_TITLE"][:40])), encoding="utf-8")
+          PY
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/kora.keystore"
+            echo "KORA_KEYSTORE_PATH=$RUNNER_TEMP/kora.keystore" >> "$GITHUB_ENV"
+            echo "KORA_KEYSTORE_PASSWORD=$KORA_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "KORA_KEY_ALIAS=${KORA_KEY_ALIAS:-kora}" >> "$GITHUB_ENV"
+            echo "KORA_KEY_PASSWORD=${KORA_KEY_PASSWORD:-$KORA_KEYSTORE_PASSWORD}" >> "$GITHUB_ENV"
+            echo "Firma: keystore de secretos"
+          else
+            echo "::warning::Sin KORA_KEYSTORE_BASE64: APK firmada con clave de depuración (solo pruebas)."
+          fi
+      - name: Compilar APK release
+        working-directory: templates/android
+        run: gradle assembleRelease --no-daemon
+      - name: Recoger APK
+        run: |
+          mkdir -p dist
+          cp templates/android/app/build/outputs/apk/release/*.apk dist/kora-app.apk
+          ls -lh dist/
+      - uses: actions/upload-artifact@v4
+        with: {name: "kora-apk-${{ env.KORA_JOB_ID }}", path: dist/kora-app.apk, retention-days: 30}
+      - name: Avisar a KORA
+        if: always()
+        env:
+          KORA_STATUS: ${{ job.status == 'success' && 'terminado' || 'error' }}
+          KORA_DOWNLOAD_URL: ${{ env.KORA_RUN_URL }}
+        run: python3 scripts/callback.py

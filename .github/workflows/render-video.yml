@@ -1,0 +1,39 @@
+name: KORA · Renderizar video 1080p
+on:
+  workflow_dispatch:
+    inputs:
+      job_id: {description: "ID del trabajo KORA", required: false, default: "manual"}
+      title: {description: "Título del video", required: true, default: "Video KORA"}
+      spec: {description: "Guion / escenas (una por línea)", required: false, default: ""}
+      callback_url: {description: "URL de aviso a KORA", required: false, default: ""}
+  repository_dispatch:
+    types: [kora-build-video]
+permissions: {contents: read}
+jobs:
+  video:
+    runs-on: ubuntu-latest
+    env:
+      KORA_JOB_ID: ${{ github.event.inputs.job_id || github.event.client_payload.job_id || 'manual' }}
+      KORA_TITLE: ${{ github.event.inputs.title || github.event.client_payload.title || 'Video KORA' }}
+      KORA_SPEC: ${{ github.event.inputs.spec || github.event.client_payload.spec || '' }}
+      KORA_CALLBACK_URL: ${{ github.event.inputs.callback_url || github.event.client_payload.callback_url || '' }}
+      KORA_CALLBACK_SECRET: ${{ secrets.KORA_CALLBACK_SECRET }}
+      KORA_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Instalar ffmpeg y voz
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg espeak-ng fonts-dejavu-core
+      - name: Renderizar 1080p + subtítulos + portada
+        run: |
+          mkdir -p dist
+          python3 scripts/render_video.py --title "$KORA_TITLE" --spec "$KORA_SPEC" --out dist/kora-video.mp4
+          ffprobe -v error -show_entries stream=width,height,codec_name -of csv dist/kora-video.mp4
+          ls -lh dist/
+      - uses: actions/upload-artifact@v4
+        with: {name: "kora-video-${{ env.KORA_JOB_ID }}", path: "dist/kora-video*", retention-days: 30}
+      - name: Avisar a KORA
+        if: always()
+        env:
+          KORA_STATUS: ${{ job.status == 'success' && 'terminado' || 'error' }}
+          KORA_DOWNLOAD_URL: ${{ env.KORA_RUN_URL }}
+        run: python3 scripts/callback.py

@@ -1,0 +1,46 @@
+name: KORA · Compilar EXE
+on:
+  workflow_dispatch:
+    inputs:
+      job_id: {description: "ID del trabajo KORA", required: false, default: "manual"}
+      title: {description: "Nombre del programa", required: true, default: "Programa KORA"}
+      spec: {description: "Especificación / contenido", required: false, default: ""}
+      callback_url: {description: "URL de aviso a KORA", required: false, default: ""}
+  repository_dispatch:
+    types: [kora-build-exe]
+permissions: {contents: read}
+jobs:
+  exe:
+    runs-on: windows-latest
+    env:
+      KORA_JOB_ID: ${{ github.event.inputs.job_id || github.event.client_payload.job_id || 'manual' }}
+      KORA_TITLE: ${{ github.event.inputs.title || github.event.client_payload.title || 'Programa KORA' }}
+      KORA_SPEC: ${{ github.event.inputs.spec || github.event.client_payload.spec || '' }}
+      KORA_CALLBACK_URL: ${{ github.event.inputs.callback_url || github.event.client_payload.callback_url || '' }}
+      KORA_CALLBACK_SECRET: ${{ secrets.KORA_CALLBACK_SECRET }}
+      KORA_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: Preparar programa
+        shell: pwsh
+        run: |
+          @{title=$env:KORA_TITLE; spec=$env:KORA_SPEC} | ConvertTo-Json | Set-Content -Encoding utf8 templates/windows/config.json
+          python -m pip install --quiet pyinstaller
+      - name: Compilar EXE (PyInstaller)
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --onefile --windowed --name kora-programa `
+            --add-data "templates/windows/config.json;." templates/windows/app.py
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item dist/kora-programa.exe dist/kora-programa.exe -ErrorAction SilentlyContinue
+          Get-ChildItem dist
+      - uses: actions/upload-artifact@v4
+        with: {name: "kora-exe-${{ env.KORA_JOB_ID }}", path: dist/kora-programa.exe, retention-days: 30}
+      - name: Avisar a KORA
+        if: always()
+        env:
+          KORA_STATUS: ${{ job.status == 'success' && 'terminado' || 'error' }}
+          KORA_DOWNLOAD_URL: ${{ env.KORA_RUN_URL }}
+        run: python scripts/callback.py

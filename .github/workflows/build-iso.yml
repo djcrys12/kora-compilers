@@ -1,0 +1,43 @@
+name: KORA · Crear ISO
+on:
+  workflow_dispatch:
+    inputs:
+      job_id: {description: "ID del trabajo KORA", required: false, default: "manual"}
+      title: {description: "Nombre / etiqueta ISO", required: true, default: "KORA"}
+      spec: {description: "Contenido / especificación", required: false, default: ""}
+      callback_url: {description: "URL de aviso a KORA", required: false, default: ""}
+  repository_dispatch:
+    types: [kora-build-iso]
+permissions: {contents: read}
+jobs:
+  iso:
+    runs-on: ubuntu-latest
+    env:
+      KORA_JOB_ID: ${{ github.event.inputs.job_id || github.event.client_payload.job_id || 'manual' }}
+      KORA_TITLE: ${{ github.event.inputs.title || github.event.client_payload.title || 'KORA' }}
+      KORA_SPEC: ${{ github.event.inputs.spec || github.event.client_payload.spec || '' }}
+      KORA_CALLBACK_URL: ${{ github.event.inputs.callback_url || github.event.client_payload.callback_url || '' }}
+      KORA_CALLBACK_SECRET: ${{ secrets.KORA_CALLBACK_SECRET }}
+      KORA_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Preparar contenido
+        run: |
+          mkdir -p iso-content dist
+          printf '%s\n\n%s\n\nHecha y diseñada en Puebla por DJ Crys\n' "$KORA_TITLE" "$KORA_SPEC" > iso-content/LEEME.txt
+          cp -r templates iso-content/ 2>/dev/null || true
+      - name: Crear ISO (xorriso, con Joliet/Rock Ridge)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq xorriso
+          LABEL=$(echo "$KORA_TITLE" | tr '[:lower:]' '[:upper:]' | tr -cd 'A-Z0-9_ ' | cut -c1-32)
+          xorriso -as mkisofs -V "${LABEL:-KORA}" -J -R -o dist/kora.iso iso-content
+          sha256sum dist/kora.iso | tee dist/kora.iso.sha256
+          ls -lh dist/
+      - uses: actions/upload-artifact@v4
+        with: {name: "kora-iso-${{ env.KORA_JOB_ID }}", path: "dist/kora.iso*", retention-days: 30}
+      - name: Avisar a KORA
+        if: always()
+        env:
+          KORA_STATUS: ${{ job.status == 'success' && 'terminado' || 'error' }}
+          KORA_DOWNLOAD_URL: ${{ env.KORA_RUN_URL }}
+        run: python3 scripts/callback.py
