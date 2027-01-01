@@ -266,3 +266,56 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh issue close ${{ github.event.issue.number }} --comment "KORA terminó este trabajo. Run $KORA_RUN_URL" || true
+  imagen-fondo:
+    if: "${{ github.event.issue.user.login == 'djcrys12' && startsWith(github.event.issue.title, 'KORA-JOB: imagen-fondo ') }}"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Leer trabajo KORA del issue
+        env:
+          ISSUE_BODY: ${{ github.event.issue.body }}
+        run: |
+          python3 - <<'PYEOF'
+          import json, os, re, sys
+          body = os.environ.get("ISSUE_BODY","")
+          m = re.search(r"```json\s*(\{.*?\})\s*```", body, re.S)
+          if not m: sys.exit("Sin bloque JSON")
+          d = json.loads(m.group(1))
+          job = str(d.get("job_id",""))[:80]
+          if not re.fullmatch(r"[A-Za-z0-9._-]+", job): sys.exit("job_id inválido")
+          spec = str(d.get("spec",""))[:8000]
+          u = re.search(r"image_url:\s*(https://kora-server\.misterystoreplay\.workers\.dev/api/artifact/[A-Za-z0-9._-]+)", spec)
+          if not u: sys.exit("Sin image_url de KORA")
+          with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as f:
+              f.write(f"KORA_JOB_ID={job}\nKORA_TYPE=imagen-fondo\nKORA_IMAGE_URL={u.group(1)}\n")
+              f.write("KORA_CALLBACK_URL=https://kora-server.misterystoreplay.workers.dev/api/compiler/callback\n")
+              f.write(f"KORA_RUN_URL={os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}\n")
+          print("Trabajo", job, "imagen-fondo")
+          PYEOF
+      - name: Quitar fondo con rembg
+        run: |
+          mkdir -p dist
+          pip install --quiet "rembg[cpu]" onnxruntime Pillow
+          python3 scripts/remove_bg.py --url "$KORA_IMAGE_URL" --out dist/kora-sin-fondo.png
+          ls -lh dist/
+      - name: Publicar descarga (release) y avisar a KORA
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="kora-$KORA_JOB_ID"
+          FILE="kora-sin-fondo.png"
+          gh release create "$TAG" "dist/$FILE" --title "KORA $KORA_TYPE $KORA_JOB_ID" --notes "Imagen sin fondo generada por KORA. Hecha y diseñada en Puebla por DJ Crys" || gh release upload "$TAG" "dist/$FILE" --clobber
+          export KORA_DOWNLOAD_URL="https://github.com/${{ github.repository }}/releases/download/$TAG/$FILE"
+          export KORA_STATUS="terminado"
+          python3 scripts/callback.py || python scripts/callback.py
+      - name: Avisar error a KORA
+        if: failure()
+        run: |
+          export KORA_STATUS="error" KORA_DOWNLOAD_URL="" KORA_ERROR="El quitafondos falló; revisa el run de GitHub."
+          python3 scripts/callback.py || python scripts/callback.py || true
+      - name: Cerrar issue
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh issue close ${{ github.event.issue.number }} --comment "KORA terminó este trabajo. Run $KORA_RUN_URL" || true
