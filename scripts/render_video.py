@@ -11,9 +11,20 @@ import argparse, math, os, re, struct, subprocess, sys, wave
 def ensure_pil():
     try:
         import PIL  # noqa
+        return
     except ImportError:
-        subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--break-system-packages", "Pillow"], check=False)
-        import PIL  # noqa
+        pass
+    for cmd in ([sys.executable, "-m", "pip", "install", "--quiet", "--break-system-packages", "Pillow"],
+                [sys.executable, "-m", "pip", "install", "--quiet", "--user", "Pillow"],
+                ["sudo", "apt-get", "install", "-y", "-qq", "python3-pil"]):
+        print("Instalando Pillow:", " ".join(cmd), flush=True)
+        subprocess.run(cmd, check=False)
+        try:
+            import PIL  # noqa
+            return
+        except ImportError:
+            continue
+    raise SystemExit("No se pudo instalar Pillow")
 ensure_pil()
 from PIL import Image, ImageDraw, ImageFont
 
